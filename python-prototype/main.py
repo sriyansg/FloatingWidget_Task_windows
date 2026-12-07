@@ -15,7 +15,9 @@ PANEL_BORDER = "#b56e4d"
 INK = "#fff4e8"
 MUTED = "#b9a7a0"
 ACCENT = "#ff9a61"
+SURFACE = "#211a17"
 PRIORITY_COLORS = {"High": "#e67a55", "Medium": "#d9a24a", "Low": "#9e8a7b"}
+FONT = ("Segoe UI", 10)
 
 
 @dataclass
@@ -31,7 +33,8 @@ class Widget:
         self.root.withdraw()
         self.root.title("FloatingWidget Python Prototype")
         self.tasks = self.load_tasks()
-        self.edges = [Edge(self, False), Edge(self, True)]
+        self.position = self.load_position()
+        self.edges = [Edge(self, True)]
         self.root.after(900, self.check_fullscreen)
 
     @property
@@ -54,6 +57,25 @@ class Widget:
         try:
             self.storage_path.parent.mkdir(parents=True, exist_ok=True)
             self.storage_path.write_text(json.dumps([asdict(t) for t in self.tasks], indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    @property
+    def settings_path(self) -> Path:
+        return self.storage_path.with_name("settings.json")
+
+    def load_position(self) -> tuple[int, int] | None:
+        try:
+            value = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            return int(value["x"]), int(value["y"])
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+
+    def save_position(self, x: int, y: int) -> None:
+        self.position = (x, y)
+        try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_path.write_text(json.dumps({"x": x, "y": y}), encoding="utf-8")
         except OSError:
             pass
 
@@ -84,8 +106,12 @@ class Edge:
         self.window.overrideredirect(True)
         self.window.attributes("-topmost", True)
         self.window.configure(bg=BG)
+        if os.name == "nt":
+            self.window.wm_attributes("-transparentcolor", BG)
         self.window.bind("<Enter>", self.expand)
         self.window.bind("<Leave>", self.schedule_collapse)
+        self.window.bind("<ButtonPress-1>", self.start_drag)
+        self.window.bind("<B1-Motion>", self.drag)
         self.build()
 
     def build(self) -> None:
@@ -106,29 +132,29 @@ class Edge:
             self.panel.pack(side="right", fill="y")
 
     def make_panel(self) -> tk.Frame:
-        panel = tk.Frame(self.body, bg=BG, highlightbackground=PANEL_BORDER, highlightthickness=1, width=320)
-        header = tk.Frame(panel, bg=BG)
-        header.pack(fill="x", padx=12, pady=(10, 6))
-        tk.Label(header, text="FOCUS LIST", bg=BG, fg=MUTED, font=("Segoe UI", 9, "bold")).pack(side="left")
-        tk.Button(header, text="+", command=self.add_task, bg=ACCENT, fg="#1a1513", relief="flat", width=3).pack(side="right")
-        self.list_frame = tk.Frame(panel, bg=BG)
-        self.list_frame.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        panel = tk.Frame(self.body, bg=SURFACE, highlightbackground=PANEL_BORDER, highlightthickness=1, width=330)
+        header = tk.Frame(panel, bg=SURFACE)
+        header.pack(fill="x", padx=16, pady=(14, 10))
+        tk.Label(header, text="Focus list", bg=SURFACE, fg=INK, font=("Segoe UI Semibold", 13)).pack(side="left")
+        tk.Button(header, text="+", command=self.add_task, bg=ACCENT, fg="#1a1513", relief="flat", font=("Segoe UI Semibold", 12), width=3, cursor="hand2").pack(side="right")
+        self.list_frame = tk.Frame(panel, bg=SURFACE)
+        self.list_frame.pack(fill="both", expand=True, padx=16, pady=(0, 14))
         return panel
 
     def refresh(self) -> None:
         for child in self.list_frame.winfo_children():
             child.destroy()
         for index, task in enumerate(self.app.tasks):
-            row = tk.Frame(self.list_frame, bg=BG)
-            row.pack(fill="x", pady=3)
+            row = tk.Frame(self.list_frame, bg=SURFACE)
+            row.pack(fill="x", pady=5)
             color = PRIORITY_COLORS.get(task.priority, PRIORITY_COLORS["Medium"])
-            tk.Label(row, text="●", fg=color, bg=BG, font=("Segoe UI", 10)).pack(side="left")
-            label = tk.Label(row, text=task.title, fg=INK, bg=BG, anchor="w", wraplength=235)
+            tk.Label(row, text="●", fg=color, bg=SURFACE, font=("Segoe UI", 10)).pack(side="left")
+            label = tk.Label(row, text=task.title, fg=INK, bg=SURFACE, anchor="w", wraplength=235, font=FONT)
             if task.complete:
-                label.configure(font=("Segoe UI", 9, "overstrike"), fg="#806f65")
+                label.configure(font=("Segoe UI", 10, "overstrike"), fg="#806f65")
             label.pack(side="left", fill="x", expand=True, padx=6)
             label.bind("<Button-1>", lambda _event, i=index: self.toggle(i))
-            tk.Button(row, text="x", command=lambda i=index: self.delete(i), bg=BG, fg=MUTED, relief="flat", width=2).pack(side="right")
+            tk.Button(row, text="×", command=lambda i=index: self.delete(i), bg=SURFACE, fg=MUTED, relief="flat", font=("Segoe UI", 12), width=2, cursor="hand2").pack(side="right")
         self.reposition()
 
     def add_task(self) -> None:
@@ -177,11 +203,14 @@ class Edge:
         self.reposition()
 
     def schedule_collapse(self, _event=None) -> None:
+        if self.hide_job:
+            self.window.after_cancel(self.hide_job)
         self.hide_job = self.window.after(250, self.collapse)
 
     def collapse(self) -> None:
         self.hide_job = None
-        if self.window.winfo_containing(*self.window.winfo_pointerxy()) is not None:
+        pointer = self.window.winfo_pointerxy()
+        if self.window.winfo_containing(*pointer) is not None:
             return
         self.expanded = False
         self.panel.pack_forget()
@@ -195,9 +224,24 @@ class Edge:
         height = self.window.winfo_reqheight()
         screen_w = self.window.winfo_screenwidth()
         screen_h = self.window.winfo_screenheight()
-        x = screen_w - width if self.right else 0
-        y = max(0, (screen_h - height) // 2)
+        if self.app.position:
+            saved_x, saved_y = self.app.position
+            x = min(max(0, saved_x), screen_w - width)
+            y = min(max(0, saved_y), screen_h - height)
+        else:
+            x = screen_w - width if self.right else 0
+            y = max(0, (screen_h - height) // 2)
         self.window.geometry(f"{width}x{height}+{x}+{y}")
+
+    def start_drag(self, event) -> None:
+        self.drag_offset = (event.x_root - self.window.winfo_x(), event.y_root - self.window.winfo_y())
+
+    def drag(self, event) -> None:
+        offset_x, offset_y = getattr(self, "drag_offset", (event.x, event.y))
+        x = min(max(0, event.x_root - offset_x), self.window.winfo_screenwidth() - self.window.winfo_width())
+        y = min(max(0, event.y_root - offset_y), self.window.winfo_screenheight() - self.window.winfo_height())
+        self.window.geometry(f"+{x}+{y}")
+        self.app.save_position(x, y)
 
     def set_hidden(self, hidden: bool) -> None:
         if hidden and self.window.state() != "withdrawn":
@@ -217,6 +261,10 @@ def is_borderless_fullscreen() -> bool:
     user32 = ctypes.windll.user32
     hwnd = user32.GetForegroundWindow()
     if not hwnd:
+        return False
+    class_name = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, class_name, len(class_name))
+    if class_name.value in {"Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow"}:
         return False
     rect = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
