@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from ctypes import wintypes
 from pathlib import Path
 from tkinter import ttk
+import math
 
 
 BG = "#1a1513"
@@ -18,6 +19,15 @@ ACCENT = "#ff9a61"
 SURFACE = "#211a17"
 PRIORITY_COLORS = {"High": "#e67a55", "Medium": "#d9a24a", "Low": "#9e8a7b"}
 FONT = ("Segoe UI", 10)
+
+if os.name == "nt":
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            pass
 
 
 @dataclass
@@ -112,19 +122,24 @@ class Edge:
         self.window.bind("<Leave>", self.schedule_collapse)
         self.window.bind("<ButtonPress-1>", self.start_drag)
         self.window.bind("<B1-Motion>", self.drag)
+        self.window.bind("<ButtonRelease-1>", self.finish_drag)
         self.build()
 
     def build(self) -> None:
-        self.window.geometry("34x110")
+        self.window.geometry("28x40")
         self.body = tk.Frame(self.window, bg=BG)
         self.body.pack(fill="both", expand=True)
         if self.right:
             self.panel = self.make_panel()
             self.panel.pack(side="left", fill="y")
-        self.arrow = tk.Canvas(self.body, width=34, height=110, bg=BG, highlightthickness=0)
+        self.arrow = tk.Canvas(self.body, width=28, height=40, bg=BG, highlightthickness=0)
         self.arrow.pack(side="right" if self.right else "left")
-        points = (34, 55, 4, 35, 4, 75) if self.right else (0, 55, 30, 35, 30, 75)
-        self.arrow.create_polygon(points, fill=ACCENT, outline=INK, width=1)
+        if self.right:
+            self.arrow.create_line(5, 20, 17, 20, fill=ACCENT, width=1.5, capstyle=tk.ROUND)
+            self.arrow.create_line(13, 15, 18, 20, 13, 25, fill=ACCENT, width=1.5, capstyle=tk.ROUND, joinstyle=tk.ROUND)
+        else:
+            self.arrow.create_line(23, 20, 11, 20, fill=ACCENT, width=1.5, capstyle=tk.ROUND)
+            self.arrow.create_line(15, 15, 10, 20, 15, 25, fill=ACCENT, width=1.5, capstyle=tk.ROUND, joinstyle=tk.ROUND)
         self.arrow.bind("<Enter>", self.expand)
         self.arrow.bind("<Leave>", self.schedule_collapse)
         if not self.right:
@@ -132,13 +147,13 @@ class Edge:
             self.panel.pack(side="right", fill="y")
 
     def make_panel(self) -> tk.Frame:
-        panel = tk.Frame(self.body, bg=SURFACE, highlightbackground=PANEL_BORDER, highlightthickness=1, width=330)
+        panel = tk.Frame(self.body, bg=SURFACE, highlightbackground=PANEL_BORDER, highlightthickness=1, width=280)
         header = tk.Frame(panel, bg=SURFACE)
-        header.pack(fill="x", padx=16, pady=(14, 10))
-        tk.Label(header, text="Focus list", bg=SURFACE, fg=INK, font=("Segoe UI Semibold", 13)).pack(side="left")
-        tk.Button(header, text="+", command=self.add_task, bg=ACCENT, fg="#1a1513", relief="flat", font=("Segoe UI Semibold", 12), width=3, cursor="hand2").pack(side="right")
+        header.pack(fill="x", padx=13, pady=(11, 7))
+        tk.Label(header, text="Focus list", bg=SURFACE, fg=INK, font=("Segoe UI Semibold", 11)).pack(side="left")
+        tk.Button(header, text="+", command=self.add_task, bg=ACCENT, fg="#1a1513", relief="flat", font=("Segoe UI Semibold", 10), width=2, cursor="hand2").pack(side="right")
         self.list_frame = tk.Frame(panel, bg=SURFACE)
-        self.list_frame.pack(fill="both", expand=True, padx=16, pady=(0, 14))
+        self.list_frame.pack(fill="both", expand=True, padx=13, pady=(0, 11))
         return panel
 
     def refresh(self) -> None:
@@ -149,10 +164,10 @@ class Edge:
             row.pack(fill="x", pady=5)
             color = PRIORITY_COLORS.get(task.priority, PRIORITY_COLORS["Medium"])
             tk.Label(row, text="●", fg=color, bg=SURFACE, font=("Segoe UI", 10)).pack(side="left")
-            label = tk.Label(row, text=task.title, fg=INK, bg=SURFACE, anchor="w", wraplength=235, font=FONT)
+            label = tk.Label(row, text=task.title, fg=INK, bg=SURFACE, anchor="w", wraplength=195, font=("Segoe UI", 10))
             if task.complete:
                 label.configure(font=("Segoe UI", 10, "overstrike"), fg="#806f65")
-            label.pack(side="left", fill="x", expand=True, padx=6)
+            label.pack(side="left", fill="x", expand=True, padx=5)
             label.bind("<Button-1>", lambda _event, i=index: self.toggle(i))
             tk.Button(row, text="×", command=lambda i=index: self.delete(i), bg=SURFACE, fg=MUTED, relief="flat", font=("Segoe UI", 12), width=2, cursor="hand2").pack(side="right")
         self.reposition()
@@ -226,7 +241,7 @@ class Edge:
         screen_h = self.window.winfo_screenheight()
         if self.app.position:
             saved_x, saved_y = self.app.position
-            x = min(max(0, saved_x), screen_w - width)
+            x = 0 if saved_x <= screen_w // 2 else screen_w - width
             y = min(max(0, saved_y), screen_h - height)
         else:
             x = screen_w - width if self.right else 0
@@ -238,10 +253,29 @@ class Edge:
 
     def drag(self, event) -> None:
         offset_x, offset_y = getattr(self, "drag_offset", (event.x, event.y))
-        x = min(max(0, event.x_root - offset_x), self.window.winfo_screenwidth() - self.window.winfo_width())
+        x = event.x_root - offset_x
         y = min(max(0, event.y_root - offset_y), self.window.winfo_screenheight() - self.window.winfo_height())
         self.window.geometry(f"+{x}+{y}")
+
+    def finish_drag(self, _event=None) -> None:
+        screen_w = self.window.winfo_screenwidth()
+        screen_h = self.window.winfo_screenheight()
+        width = self.window.winfo_width()
+        x = 0 if self.window.winfo_x() + width // 2 < screen_w // 2 else screen_w - width
+        y = min(max(0, self.window.winfo_y()), screen_h - self.window.winfo_height())
+        self.right = x > 0
         self.app.save_position(x, y)
+        self.window.geometry(f"+{x}+{y}")
+        if self.expanded:
+            self.panel.pack_forget()
+            self.arrow.pack_forget()
+            if self.right:
+                self.panel.pack(side="left", fill="y")
+                self.arrow.pack(side="right")
+            else:
+                self.arrow.pack(side="left")
+                self.panel.pack(side="right", fill="y")
+            self.reposition()
 
     def set_hidden(self, hidden: bool) -> None:
         if hidden and self.window.state() != "withdrawn":
