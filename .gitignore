@@ -1,0 +1,4 @@
+.appdata/
+.dotnet-home/
+.git-codex/
+__pycache__/
